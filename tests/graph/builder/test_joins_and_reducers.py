@@ -81,6 +81,31 @@ async def test_reduce_list_append():
     assert sorted(result) == ['item-1', 'item-2', 'item-3', 'item-4']
 
 
+async def test_nested_maps_initialize_shared_downstream_join_once_per_run():
+    g = GraphBuilder(input_type=list[list[int]], output_type=list[int])
+    accumulators: list[list[int]] = []
+
+    def initial() -> list[int]:
+        acc: list[int] = []
+        accumulators.append(acc)
+        return acc
+
+    @g.step
+    async def identity(ctx: StepContext[None, None, int]) -> int:
+        return ctx.inputs
+
+    collect = g.join(reduce_list_append, initial_factory=initial, parent_fork_id='batches')
+    g.add(
+        g.edge_from(g.start_node).map(fork_id='batches').map(downstream_join_id=collect.id).to(identity),
+        g.edge_from(identity).to(collect),
+        g.edge_from(collect).to(g.end_node),
+    )
+    graph = g.build()
+    assert sorted(await graph.run(inputs=[[1], [], [2]])) == [1, 2]
+    assert await graph.run(inputs=[[], []]) == []
+    assert len(accumulators) == 2
+
+
 async def test_reduce_dict_update():
     """Test reduce_dict_update that merges dictionaries."""
     g = GraphBuilder(state_type=SimpleState, output_type=dict[str, int])
