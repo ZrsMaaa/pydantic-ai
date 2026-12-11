@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import functools
 from dataclasses import dataclass, field
+from itertools import count
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from pydantic_graph.join import (
     reduce_dict_update,
     reduce_list_append,
     reduce_null,
+    reduce_sum,
 )
 
 
@@ -82,28 +84,16 @@ async def test_reduce_list_append():
 
 
 async def test_nested_maps_initialize_shared_downstream_join_once_per_run():
-    g = GraphBuilder(input_type=list[list[int]], output_type=list[int])
-    accumulators: list[list[int]] = []
-
-    def initial() -> list[int]:
-        acc: list[int] = []
-        accumulators.append(acc)
-        return acc
-
-    @g.step
-    async def identity(ctx: StepContext[None, None, int]) -> int:
-        return ctx.inputs
-
-    collect = g.join(reduce_list_append, initial_factory=initial, parent_fork_id='batches')
+    g = GraphBuilder(input_type=list[list[int]], output_type=int)
+    seeds = count(100)
+    total = g.join(reduce_sum, initial_factory=lambda: next(seeds), parent_fork_id='batches')
     g.add(
-        g.edge_from(g.start_node).map(fork_id='batches').map(downstream_join_id=collect.id).to(identity),
-        g.edge_from(identity).to(collect),
-        g.edge_from(collect).to(g.end_node),
+        g.edge_from(g.start_node).map(fork_id='batches').map(downstream_join_id=total.id).to(total),
+        g.edge_from(total).to(g.end_node),
     )
     graph = g.build()
-    assert sorted(await graph.run(inputs=[[1], [], [2]])) == [1, 2]
-    assert await graph.run(inputs=[[], []]) == []
-    assert len(accumulators) == 2
+    assert await graph.run(inputs=[[1], [], [2]]) == 103
+    assert await graph.run(inputs=[[], []]) == 101
 
 
 async def test_reduce_dict_update():
